@@ -35,6 +35,9 @@ model Product {
   priceTransition Json?
   // Product quantity discount: [{ minQty, price }] — buy N or more → this exact price per unit
   qtyDiscount  Json?
+  // Variations under this product: [{ name, price }] — e.g. "6mm" → ₹5, "8mm" → ₹8.
+  // When a customer picks a variation, that flat price is used (no stock stages / qty discount). See lib/pricing.ts
+  variations   Json?
   // Skip the group's quantity discount for this product
   ignoreGroupDiscount Boolean @default(false)
   groupId      String?

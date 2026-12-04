@@ -1,5 +1,5 @@
 import "server-only";
-import type { Prisma } from "@/generated/client/client";
+import { Prisma } from "@/generated/client/client";
 import type { PriceTransition } from "@/lib/types";
 import { HttpError } from "./http";
 
@@ -25,7 +25,26 @@ export function productPatch(body: Record<string, unknown>): Prisma.ProductUnche
   if ("adminNote" in body) data.adminNote = str(body.adminNote, 1000);
   if ("askAtCounter" in body) data.askAtCounter = body.askAtCounter === true;
   if ("groupId" in body) data.groupId = body.groupId ? String(body.groupId) : null;
+  if ("variations" in body) data.variations = parseVariations(body.variations);
   return data;
+}
+
+// Product variations: [{ name, price }]. Empty/missing clears them (JSON null in the DB).
+export function parseVariations(v: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull {
+  if (!Array.isArray(v) || v.length === 0) return Prisma.DbNull;
+  if (v.length > 50) throw new HttpError(400, "Too many variations (max 50).");
+  const names = new Set<string>();
+  const out: { name: string; price: number }[] = [];
+  for (const [i, raw] of v.entries()) {
+    const r = (raw ?? {}) as Record<string, unknown>;
+    const name = str(r.name, 100);
+    if (!name) throw new HttpError(400, `Variation ${i + 1}: name is required.`);
+    const key = name.toLowerCase();
+    if (names.has(key)) throw new HttpError(400, `Variation ${i + 1}: "${name}" is used twice.`);
+    names.add(key);
+    out.push({ name, price: parsePrice(r.price) });
+  }
+  return out as unknown as Prisma.InputJsonValue;
 }
 
 export function parseTransition(v: unknown): PriceTransition {

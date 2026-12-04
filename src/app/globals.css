@@ -59,6 +59,7 @@ main{max-width:620px; margin:0 auto; padding:14px;}
 .ss-item:active{background:#ffe6cf;}
 .ss-code{font-size:12px; font-weight:700; color:var(--accent-dark); min-width:46px;}
 .ss-name{flex:1; font-size:14px; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.ss-variant{color:var(--accent-dark); font-weight:600;}
 .ss-price{font-size:13px; color:var(--muted); font-weight:600; white-space:nowrap;}
 .ss-price.counter{color:var(--accent-dark);}
 .ss-empty{padding:12px 10px; font-size:13px; color:var(--muted); text-align:center;}

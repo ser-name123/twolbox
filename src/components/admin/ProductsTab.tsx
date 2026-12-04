@@ -9,6 +9,7 @@ import LogModal from "../modals/LogModal";
 import PhotoModal, { type PhotoView } from "../modals/PhotoModal";
 import QtyDiscountModal from "../modals/QtyDiscountModal";
 import TiersModal from "../modals/TiersModal";
+import VariationsModal from "../modals/VariationsModal";
 import AnalyticsView from "./AnalyticsView";
 import GroupView from "./GroupView";
 import PasteGrid from "./PasteGrid";
@@ -25,6 +26,7 @@ export default function ProductsTab() {
   const [photo, setPhoto] = useState<PhotoView>(null);
   const [tiersCode, setTiersCode] = useState<string | null>(null);
   const [discountCode, setDiscountCode] = useState<string | null>(null);
+  const [variationsCode, setVariationsCode] = useState<string | null>(null);
 
   const { data } = admin;
   if (!data) {
@@ -57,10 +59,12 @@ export default function ProductsTab() {
     onPhotoRemove: admin.removePhoto,
     onTiers: setTiersCode,
     onDiscount: setDiscountCode,
+    onVariations: setVariationsCode,
   };
 
   const tiersProduct = tiersCode ? (products.find((p) => p.code === tiersCode) ?? null) : null;
   const discountProduct = discountCode ? (products.find((p) => p.code === discountCode) ?? null) : null;
+  const variationsProduct = variationsCode ? (products.find((p) => p.code === variationsCode) ?? null) : null;
 
   return (
     <div id="productsTab">
@@ -156,6 +160,22 @@ export default function ProductsTab() {
           onRemove={async () => {
             await admin.setProductDiscount(discountProduct.code, [], false);
             setDiscountCode(null);
+          }}
+        />
+      )}
+      {variationsProduct && (
+        <VariationsModal
+          key={variationsProduct.code}
+          title={`Variations — ${variationsProduct.name} (Code ${variationsProduct.code})`}
+          initial={variationsProduct.variations ?? []}
+          onClose={() => setVariationsCode(null)}
+          onSave={async (variations) => {
+            await admin.updateProduct(variationsProduct.code, { variations: variations.length ? variations : null });
+            setVariationsCode(null);
+          }}
+          onRemove={async () => {
+            await admin.updateProduct(variationsProduct.code, { variations: null });
+            setVariationsCode(null);
           }}
         />
       )}
