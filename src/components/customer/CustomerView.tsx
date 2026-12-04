@@ -5,6 +5,7 @@ import { api, deviceModel, track } from "@/lib/client/api";
 import { computeBreakdown } from "@/lib/pricing";
 import type { CartLine, Catalog, Product, Quote } from "@/lib/types";
 import { findProduct, formatINR, naturalCompare } from "@/lib/utils";
+import ChooseVariationModal from "../modals/ChooseVariationModal";
 import PhotoModal, { type PhotoView } from "../modals/PhotoModal";
 import QuoteResultModal from "../modals/QuoteResultModal";
 import CartItem from "./CartItem";
@@ -24,6 +25,7 @@ export default function CustomerView() {
   const [model, setModel] = useState("");
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [highlight, setHighlight] = useState(-1);
+  const [chooseProduct, setChooseProduct] = useState<Product | null>(null);
   const codeInputRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLDivElement>(null);
 
@@ -87,6 +89,20 @@ export default function CustomerView() {
     codeInputRef.current?.focus();
   };
 
+  // A product with linked variations opens the "Choose an option" chooser; otherwise it's added straight away.
+  const addOrChoose = (prod: Product) => {
+    setNotFound(false);
+    if (prod.variations?.length) {
+      setChooseProduct(prod);
+      setCode("");
+      setSuggestOpen(false);
+      setHighlight(-1);
+      codeInputRef.current?.focus();
+      return;
+    }
+    addProduct(prod);
+  };
+
   const addByCode = () => {
     const c = code.trim();
     if (!c || !catalog) return; // still loading — don't claim "not found" on a slow connection
@@ -96,19 +112,12 @@ export default function CustomerView() {
       codeInputRef.current?.select();
       return;
     }
-    // A product with linked variations shows its options in the popup instead of adding straight away.
-    if (prod.variations?.length) {
-      setSuggestOpen(true);
-      setHighlight(0);
-      return;
-    }
-    addProduct(prod);
+    addOrChoose(prod);
   };
 
   // Live matches as the customer types: codes that start with the query first, then name matches.
-  // A matched product that has linked variations also lists those products right under it as options.
   const query = code.trim().toLowerCase();
-  const matched = query
+  const suggestions = query
     ? products
         .filter((p) => p.code.toLowerCase().startsWith(query) || p.name.toLowerCase().includes(query))
         .sort((a, b) => {
@@ -116,24 +125,13 @@ export default function CustomerView() {
           const bp = b.code.toLowerCase().startsWith(query) ? 0 : 1;
           return ap - bp || naturalCompare(a.code, b.code);
         })
-        .slice(0, 6)
+        .slice(0, 8)
     : [];
-  const suggestions: { product: Product; variation: boolean }[] = [];
-  const seen = new Set<string>();
-  for (const p of matched) {
-    if (!seen.has(p.code)) {
-      suggestions.push({ product: p, variation: false });
-      seen.add(p.code);
-    }
-    for (const vc of p.variations ?? []) {
-      const vp = products.find((x) => x.code === vc);
-      if (vp && !seen.has(vp.code)) {
-        suggestions.push({ product: vp, variation: true });
-        seen.add(vp.code);
-      }
-    }
-    if (suggestions.length >= 12) break;
-  }
+
+  // The chooser shows the product itself first, then each still-existing linked variation.
+  const chooseOptions: Product[] = chooseProduct
+    ? [chooseProduct, ...(chooseProduct.variations ?? []).map((c) => products.find((p) => p.code === c)).filter((p): p is Product => !!p)]
+    : [];
   const showSuggest = suggestOpen && suggestions.length > 0;
 
   const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -149,7 +147,7 @@ export default function CustomerView() {
       setHighlight((h) => Math.max(h - 1, 0));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (highlight >= 0 && suggestions[highlight]) addProduct(suggestions[highlight].product);
+      if (highlight >= 0 && suggestions[highlight]) addOrChoose(suggestions[highlight]);
       else addByCode();
     } else if (e.key === "Escape") {
       setSuggestOpen(false);
@@ -240,25 +238,28 @@ export default function CustomerView() {
               </div>
               {showSuggest && (
                 <ul className="search-suggest" role="listbox">
-                  {suggestions.map((s, i) => (
+                  {suggestions.map((p, i) => (
                     <li
-                      key={s.product.code}
+                      key={p.code}
                       role="option"
                       aria-selected={i === highlight}
-                      className={"ss-item" + (i === highlight ? " active" : "") + (s.variation ? " ss-sub" : "")}
+                      className={"ss-item" + (i === highlight ? " active" : "")}
                       onMouseEnter={() => setHighlight(i)}
-                      onClick={() => addProduct(s.product)}
+                      onClick={() => addOrChoose(p)}
                     >
-                      {s.product.photoUrl ? (
+                      {p.photoUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element -- Blob/data URL thumbnail
-                        <img className="ss-thumb" src={s.product.photoUrl} alt="" loading="lazy" />
+                        <img className="ss-thumb" src={p.photoUrl} alt="" loading="lazy" />
                       ) : (
                         <span className="ss-thumb ss-thumb-empty" />
                       )}
-                      <span className="ss-code">{s.variation ? "↳ " : ""}{s.product.code}</span>
-                      <span className="ss-name">{s.product.name}</span>
-                      <span className={"ss-price" + (s.product.askAtCounter ? " counter" : "")}>
-                        {s.product.askAtCounter ? "Ask at counter" : formatINR(s.product.price)}
+                      <span className="ss-code">{p.code}</span>
+                      <span className="ss-name">
+                        {p.name}
+                        {p.variations?.length ? <span className="ss-has-var"> · {p.variations.length} options</span> : ""}
+                      </span>
+                      <span className={"ss-price" + (p.askAtCounter ? " counter" : "")}>
+                        {p.askAtCounter ? "Ask at counter" : formatINR(p.price)}
                       </span>
                     </li>
                   ))}
@@ -304,6 +305,14 @@ export default function CustomerView() {
         </div>
       )}
 
+      <ChooseVariationModal
+        options={chooseProduct ? chooseOptions : null}
+        onPick={(p) => {
+          setChooseProduct(null);
+          addProduct(p);
+        }}
+        onClose={() => setChooseProduct(null)}
+      />
       <QuoteResultModal quote={resultQuote} onClose={() => setResultQuote(null)} />
       <PhotoModal photo={photo} onClose={() => setPhoto(null)} />
     </>
