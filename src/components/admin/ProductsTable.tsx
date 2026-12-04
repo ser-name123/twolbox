@@ -133,7 +133,7 @@ function Row({ p, groups, onUpdate, onDelete, onPhotoUpload, onPhotoView, onPhot
       </td>
       <td style={{ padding: 4 }}>
         <button className={"small-btn " + (p.variations?.length ? "orange" : "grey")} style={miniBtn} onClick={() => onVariations(p.code)}>
-          {p.variations?.length ? `${p.variations.length} variant${p.variations.length > 1 ? "s" : ""}` : "None"}
+          {p.variations?.length ? `${p.variations.length} linked` : "None"}
         </button>
       </td>
       <td className="del-cell">

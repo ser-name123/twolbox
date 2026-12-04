@@ -3,7 +3,7 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, deviceModel, track } from "@/lib/client/api";
 import { computeBreakdown } from "@/lib/pricing";
-import type { CartLine, Catalog, Product, Quote, Variation } from "@/lib/types";
+import type { CartLine, Catalog, Product, Quote } from "@/lib/types";
 import { findProduct, formatINR, naturalCompare } from "@/lib/utils";
 import PhotoModal, { type PhotoView } from "../modals/PhotoModal";
 import QuoteResultModal from "../modals/QuoteResultModal";
@@ -74,13 +74,11 @@ export default function CustomerView() {
   const products: Product[] = catalog?.products ?? [];
   const groupSlabsFor = (p: Product) => (p.groupId ? catalog?.groupDiscounts?.[p.groupId] : null) ?? null;
 
-  // Add a product — optionally a specific variation of it (used by the popup and by addByCode).
-  const addEntry = (prod: Product, variation: Variation | null) => {
+  // Add a specific product (used by the suggestion popup and by addByCode).
+  const addProduct = (prod: Product) => {
     setNotFound(false);
-    const vname = variation?.name;
-    const exists = cart.find((l) => l.code === prod.code && (l.variation ?? "") === (vname ?? ""));
-    if (!exists) {
-      setCart([{ code: prod.code, qty: 1, variation: vname }, ...cart]);
+    if (!cart.find((l) => l.code === prod.code)) {
+      setCart([{ code: prod.code, qty: 1 }, ...cart]);
       track("add", prod.code);
     }
     setCode("");
@@ -98,17 +96,17 @@ export default function CustomerView() {
       codeInputRef.current?.select();
       return;
     }
-    // A product with variations has no single price — make the customer pick one from the popup.
+    // A product with linked variations shows its options in the popup instead of adding straight away.
     if (prod.variations?.length) {
       setSuggestOpen(true);
       setHighlight(0);
       return;
     }
-    addEntry(prod, null);
+    addProduct(prod);
   };
 
   // Live matches as the customer types: codes that start with the query first, then name matches.
-  // A product with variations expands into one pickable row per variation.
+  // A matched product that has linked variations also lists those products right under it as options.
   const query = code.trim().toLowerCase();
   const matched = query
     ? products
@@ -120,11 +118,22 @@ export default function CustomerView() {
         })
         .slice(0, 6)
     : [];
-  const suggestions: { product: Product; variation: Variation | null }[] = matched
-    .flatMap((p): { product: Product; variation: Variation | null }[] =>
-      p.variations?.length ? p.variations.map((v) => ({ product: p, variation: v })) : [{ product: p, variation: null }]
-    )
-    .slice(0, 12);
+  const suggestions: { product: Product; variation: boolean }[] = [];
+  const seen = new Set<string>();
+  for (const p of matched) {
+    if (!seen.has(p.code)) {
+      suggestions.push({ product: p, variation: false });
+      seen.add(p.code);
+    }
+    for (const vc of p.variations ?? []) {
+      const vp = products.find((x) => x.code === vc);
+      if (vp && !seen.has(vp.code)) {
+        suggestions.push({ product: vp, variation: true });
+        seen.add(vp.code);
+      }
+    }
+    if (suggestions.length >= 12) break;
+  }
   const showSuggest = suggestOpen && suggestions.length > 0;
 
   const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -140,8 +149,7 @@ export default function CustomerView() {
       setHighlight((h) => Math.max(h - 1, 0));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const s = highlight >= 0 ? suggestions[highlight] : undefined;
-      if (s) addEntry(s.product, s.variation);
+      if (highlight >= 0 && suggestions[highlight]) addProduct(suggestions[highlight].product);
       else addByCode();
     } else if (e.key === "Escape") {
       setSuggestOpen(false);
@@ -149,13 +157,10 @@ export default function CustomerView() {
     }
   };
 
-  // Cart lines are identified by code + chosen variation, so the same product in two variations stays separate.
-  const lineKey = (l: CartLine) => l.code + "|" + (l.variation ?? "");
-  const setQty = (key: string, qty: number) => setCart(cart.map((l) => (lineKey(l) === key ? { ...l, qty } : l)));
-  const remove = (key: string) => {
-    const l = cart.find((x) => lineKey(x) === key);
-    setCart(cart.filter((x) => lineKey(x) !== key));
-    if (l) track("remove", l.code);
+  const setQty = (c: string, qty: number) => setCart(cart.map((l) => (l.code === c ? { ...l, qty } : l)));
+  const remove = (c: string) => {
+    setCart(cart.filter((l) => l.code !== c));
+    track("remove", c);
   };
 
   let total = 0;
@@ -163,26 +168,18 @@ export default function CustomerView() {
   let totalQty = 0;
   const lines = cart.flatMap((line) => {
     const prod = findProduct(products, line.code);
-    if (!prod) return [];
-    const variation = line.variation ? (prod.variations?.find((v) => v.name === line.variation) ?? null) : null;
-    if (line.variation && !variation) return []; // variation removed since the customer added it
-    return [{ line, prod, variation }];
+    return prod ? [{ line, prod }] : [];
   });
-  lines.forEach(({ line, prod, variation }) => {
+  lines.forEach(({ line, prod }) => {
     totalQty += line.qty;
-    if (variation) {
-      total += variation.price * line.qty;
-    } else {
-      const bd = computeBreakdown(prod, line.qty, groupSlabsFor(prod));
-      if (!prod.askAtCounter) total += bd.lineTotal;
-      if (bd.hasCounterPortion && line.qty > 0) hasCounterItems = true;
-    }
+    const bd = computeBreakdown(prod, line.qty, groupSlabsFor(prod));
+    if (!prod.askAtCounter) total += bd.lineTotal;
+    if (bd.hasCounterPortion && line.qty > 0) hasCounterItems = true;
   });
-  total = Math.round(total * 100) / 100;
 
   // The server recalculates every price from the latest data — the browser only sends codes + quantities.
   const finalize = async () => {
-    const items = cart.filter((c) => c.qty > 0).map((c) => ({ code: c.code, qty: c.qty, variation: c.variation }));
+    const items = cart.filter((c) => c.qty > 0);
     if (!items.length || busy) return;
     setBusy(true);
     try {
@@ -243,42 +240,41 @@ export default function CustomerView() {
               </div>
               {showSuggest && (
                 <ul className="search-suggest" role="listbox">
-                  {suggestions.map((s, i) => {
-                    const counter = !s.variation && s.product.askAtCounter;
-                    return (
-                      <li
-                        key={s.product.code + "|" + (s.variation?.name ?? "")}
-                        role="option"
-                        aria-selected={i === highlight}
-                        className={"ss-item" + (i === highlight ? " active" : "")}
-                        onMouseEnter={() => setHighlight(i)}
-                        onClick={() => addEntry(s.product, s.variation)}
-                      >
-                        <span className="ss-code">{s.product.code}</span>
-                        <span className="ss-name">
-                          {s.product.name}
-                          {s.variation ? <span className="ss-variant"> — {s.variation.name}</span> : ""}
-                        </span>
-                        <span className={"ss-price" + (counter ? " counter" : "")}>
-                          {counter ? "Ask at counter" : formatINR(s.variation ? s.variation.price : s.product.price)}
-                        </span>
-                      </li>
-                    );
-                  })}
+                  {suggestions.map((s, i) => (
+                    <li
+                      key={s.product.code}
+                      role="option"
+                      aria-selected={i === highlight}
+                      className={"ss-item" + (i === highlight ? " active" : "") + (s.variation ? " ss-sub" : "")}
+                      onMouseEnter={() => setHighlight(i)}
+                      onClick={() => addProduct(s.product)}
+                    >
+                      {s.product.photoUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- Blob/data URL thumbnail
+                        <img className="ss-thumb" src={s.product.photoUrl} alt="" loading="lazy" />
+                      ) : (
+                        <span className="ss-thumb ss-thumb-empty" />
+                      )}
+                      <span className="ss-code">{s.variation ? "↳ " : ""}{s.product.code}</span>
+                      <span className="ss-name">{s.product.name}</span>
+                      <span className={"ss-price" + (s.product.askAtCounter ? " counter" : "")}>
+                        {s.product.askAtCounter ? "Ask at counter" : formatINR(s.product.price)}
+                      </span>
+                    </li>
+                  ))}
                 </ul>
               )}
             </div>
             {notFound && <div className="warn">Product code not found. Please check the number on the display.</div>}
             <div>
-              {lines.map(({ line, prod, variation }) => (
+              {lines.map(({ line, prod }) => (
                 <CartItem
-                  key={lineKey(line)}
+                  key={prod.code}
                   product={prod}
-                  variation={variation}
                   groupSlabs={groupSlabsFor(prod)}
                   qty={line.qty}
-                  onQty={(q) => setQty(lineKey(line), q)}
-                  onRemove={() => remove(lineKey(line))}
+                  onQty={(q) => setQty(line.code, q)}
+                  onRemove={() => remove(line.code)}
                   onPhoto={() => prod.photoUrl && setPhoto({ title: prod.name, src: prod.photoUrl })}
                 />
               ))}

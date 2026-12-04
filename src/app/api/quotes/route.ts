@@ -41,28 +41,20 @@ export const GET = handle(async () => {
 // Customer: finalize a quote. Prices are always computed here from the latest product data —
 // the browser only sends codes and quantities.
 export const POST = handle(async (req: Request) => {
-  const body = await readJson<{
-    customerName?: string;
-    deviceModel?: string;
-    items?: { code: string | number; qty: number; variation?: string }[];
-  }>(req);
+  const body = await readJson<{ customerName?: string; deviceModel?: string; items?: { code: string | number; qty: number }[] }>(req);
   const customerName = String(body.customerName ?? "").trim().slice(0, 80);
   const visitor = visitorFrom(req, body.deviceModel);
 
-  // Merge duplicate lines (same code + same variation) and drop zero lines.
-  const merged = new Map<string, Line>();
+  // Merge duplicate codes and drop zero lines.
+  const qtyByCode = new Map<number, number>();
   for (const line of body.items ?? []) {
     const code = parseInt(String(line.code), 10);
     const qty = Math.floor(Number(line.qty));
     if (!Number.isInteger(code) || !Number.isFinite(qty) || qty <= 0) continue;
-    const variation = typeof line.variation === "string" && line.variation.trim() ? line.variation.trim().slice(0, 100) : undefined;
-    const key = code + "|" + (variation ?? "");
-    const ex = merged.get(key);
-    merged.set(key, { code, qty: Math.min(MAX_QTY, (ex?.qty ?? 0) + qty), variation });
+    qtyByCode.set(code, Math.min(MAX_QTY, (qtyByCode.get(code) ?? 0) + qty));
   }
-  if (!merged.size) throw new HttpError(400, "Your list is empty.");
-  if (merged.size > MAX_LINES) throw new HttpError(400, "Too many products in one quote.");
-  const lines = [...merged.values()];
+  if (!qtyByCode.size) throw new HttpError(400, "Your list is empty.");
+  if (qtyByCode.size > MAX_LINES) throw new HttpError(400, "Too many products in one quote.");
 
   // Checked before the transaction: keeps the locked section short.
   if (!(await getSettings()).orderingEnabled) {
@@ -74,7 +66,7 @@ export const POST = handle(async (req: Request) => {
 
   let quote;
   try {
-    quote = await finalizeQuote(visitor, customerName, lines, groupDiscounts);
+    quote = await finalizeQuote(visitor, customerName, qtyByCode, groupDiscounts);
   } catch (e) {
     if (!(e instanceof TooManyQuotes)) throw e;
     await prisma.changeLog.create({
@@ -87,9 +79,7 @@ export const POST = handle(async (req: Request) => {
 
 class TooManyQuotes extends Error {}
 
-type Line = { code: number; qty: number; variation?: string };
-
-async function finalizeQuote(visitor: Visitor, customerName: string, lines: Line[], groupDiscounts: Record<string, GroupSlab[]>) {
+async function finalizeQuote(visitor: Visitor, customerName: string, qtyByCode: Map<number, number>, groupDiscounts: Record<string, GroupSlab[]>) {
   return prisma.$transaction(async (tx) => {
     // Anti-spam: limit quotes per device (IP + device, so customers sharing the shop Wi-Fi aren't blocked together),
     // plus a higher cap per IP. The device is matched on the server-derived part only ("Chrome on Android"), not the
@@ -102,7 +92,7 @@ async function finalizeQuote(visitor: Visitor, customerName: string, lines: Line
     const perIp = perDevice >= SPAM_MAX_QUOTES ? 0 : await tx.quote.count({ where: { ip: visitor.ip, createdAt: { gte: since } } });
     if (perDevice >= SPAM_MAX_QUOTES || perIp >= SPAM_MAX_PER_IP) throw new TooManyQuotes();
 
-    const codes = [...new Set(lines.map((l) => l.code))];
+    const codes = [...qtyByCode.keys()];
     // Read + lock in one round-trip, so two customers finalizing at once can't both use the last
     // old-price units. ORDER BY gives every transaction the same lock order (no deadlocks).
     const rows = await tx.$queryRaw<DbProduct[]>`
@@ -111,33 +101,20 @@ async function finalizeQuote(visitor: Visitor, customerName: string, lines: Line
 
     const items: QuoteItem[] = [];
     const logs: string[] = [];
-    for (const line of lines) {
-      const row = byCode.get(line.code);
+    for (const [code, qty] of qtyByCode) {
+      const row = byCode.get(code);
       if (!row) continue; // deleted since the customer added it
       const p = toProduct(row);
-
-      // A chosen variation is a flat per-unit price — no stock stages or quantity discounts.
-      if (line.variation) {
-        const v = p.variations?.find((x) => x.name === line.variation);
-        if (!v) continue; // variation removed since the customer added it
-        items.push({
-          code: p.code, name: `${p.name} — ${v.name}`, qty: line.qty,
-          parts: [{ qty: line.qty, price: v.price }], lineTotal: Math.round(v.price * line.qty * 100) / 100,
-          hasCounterPortion: false, askAtCounter: false, discount: null,
-        });
-        continue;
-      }
-
-      const bd = computeBreakdown(p, line.qty, p.groupId ? groupDiscounts[p.groupId] : null);
+      const bd = computeBreakdown(p, qty, p.groupId ? groupDiscounts[p.groupId] : null);
       items.push({
-        code: p.code, name: p.name, qty: line.qty, parts: bd.parts, lineTotal: bd.lineTotal,
+        code: p.code, name: p.name, qty, parts: bd.parts, lineTotal: bd.lineTotal,
         hasCounterPortion: bd.hasCounterPortion, askAtCounter: p.askAtCounter, discount: bd.discount,
       });
 
-      const r = consumeAndAdvance(p, line.qty);
+      const r = consumeAndAdvance(p, qty);
       if (r.logs.length) {
         await tx.product.update({
-          where: { code: line.code },
+          where: { code },
           data: {
             price: r.product.price,
             askAtCounter: r.product.askAtCounter,

@@ -29,22 +29,18 @@ export function productPatch(body: Record<string, unknown>): Prisma.ProductUnche
   return data;
 }
 
-// Product variations: [{ name, price }]. Empty/missing clears them (JSON null in the DB).
+// Product variations are other product codes linked to this one. Stored as a unique array of
+// integer codes. Empty/missing clears them (JSON null in the DB).
 export function parseVariations(v: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull {
   if (!Array.isArray(v) || v.length === 0) return Prisma.DbNull;
   if (v.length > 50) throw new HttpError(400, "Too many variations (max 50).");
-  const names = new Set<string>();
-  const out: { name: string; price: number }[] = [];
-  for (const [i, raw] of v.entries()) {
-    const r = (raw ?? {}) as Record<string, unknown>;
-    const name = str(r.name, 100);
-    if (!name) throw new HttpError(400, `Variation ${i + 1}: name is required.`);
-    const key = name.toLowerCase();
-    if (names.has(key)) throw new HttpError(400, `Variation ${i + 1}: "${name}" is used twice.`);
-    names.add(key);
-    out.push({ name, price: parsePrice(r.price) });
+  const codes: number[] = [];
+  for (const raw of v) {
+    const code = parseInt(String(raw), 10);
+    if (!Number.isInteger(code) || code <= 0) throw new HttpError(400, "Invalid variation product code.");
+    if (!codes.includes(code)) codes.push(code);
   }
-  return out as unknown as Prisma.InputJsonValue;
+  return codes;
 }
 
 export function parseTransition(v: unknown): PriceTransition {

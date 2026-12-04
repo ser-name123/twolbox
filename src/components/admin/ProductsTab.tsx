@@ -166,15 +166,13 @@ export default function ProductsTab() {
       {variationsProduct && (
         <VariationsModal
           key={variationsProduct.code}
-          title={`Variations — ${variationsProduct.name} (Code ${variationsProduct.code})`}
+          title={`Product Variations — ${variationsProduct.name} (Code ${variationsProduct.code})`}
+          selfCode={variationsProduct.code}
           initial={variationsProduct.variations ?? []}
+          products={products}
           onClose={() => setVariationsCode(null)}
-          onSave={async (variations) => {
-            await admin.updateProduct(variationsProduct.code, { variations: variations.length ? variations : null });
-            setVariationsCode(null);
-          }}
-          onRemove={async () => {
-            await admin.updateProduct(variationsProduct.code, { variations: null });
+          onSave={async (codes) => {
+            await admin.updateProduct(variationsProduct.code, { variations: codes.length ? codes : null });
             setVariationsCode(null);
           }}
         />

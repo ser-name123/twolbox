@@ -5,9 +5,6 @@ export type Role = "staff" | "manager";
 export type QtySlab = { minQty: number; price: number };
 export type GroupSlab = { minQty: number; percent: number };
 
-// A named variation of a product with its own flat price, e.g. { name: "8mm", price: 8 }.
-export type Variation = { name: string; price: number };
-
 export type Group = { id: string; name: string; hsn: string; qtyDiscount: GroupSlab[] | null };
 
 // Old stock about to run out at the current price.
@@ -35,7 +32,8 @@ export type Product = {
   priceTransition: PriceTransition | null;
   qtyDiscount: QtySlab[] | null;
   ignoreGroupDiscount: boolean;
-  variations: Variation[] | null;
+  // Other product codes linked as variations of this one — the customer sees them as options when they type this code.
+  variations: string[] | null;
 };
 
 // price === null means that part is priced at the counter
@@ -75,8 +73,7 @@ export type EventType = "visit" | "add" | "remove";
 
 export type Settings = { orderingEnabled: boolean };
 
-// variation: the chosen variation's name (undefined = the plain product, priced normally).
-export type CartLine = { code: string; qty: number; variation?: string };
+export type CartLine = { code: string; qty: number };
 
 // groupDiscounts: groupId → slabs, so the browser can price group discounts exactly like the server.
 export type Catalog = { products: Product[]; orderingEnabled: boolean; groupDiscounts: Record<string, GroupSlab[]> };

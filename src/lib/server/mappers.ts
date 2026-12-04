@@ -1,6 +1,6 @@
 import "server-only";
 import type { Group as DbGroup, Product as DbProduct, Quote as DbQuote } from "@/generated/client/client";
-import type { Group, GroupSlab, PriceTransition, Product, QtySlab, Quote, QuoteItem, Variation } from "@/lib/types";
+import type { Group, GroupSlab, PriceTransition, Product, QtySlab, Quote, QuoteItem } from "@/lib/types";
 
 export function toProduct(p: DbProduct): Product {
   return {
@@ -16,7 +16,7 @@ export function toProduct(p: DbProduct): Product {
     priceTransition: (p.priceTransition as PriceTransition | null) ?? null,
     qtyDiscount: (p.qtyDiscount as QtySlab[] | null) ?? null,
     ignoreGroupDiscount: p.ignoreGroupDiscount,
-    variations: (p.variations as Variation[] | null) ?? null,
+    variations: Array.isArray(p.variations) ? (p.variations as number[]).map(String) : null,
   };
 }
 
