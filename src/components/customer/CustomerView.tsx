@@ -1,10 +1,10 @@
 "use client";
 
-import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, deviceModel, track } from "@/lib/client/api";
 import { computeBreakdown } from "@/lib/pricing";
 import type { CartLine, Catalog, Product, Quote } from "@/lib/types";
-import { findProduct, formatINR, naturalCompare } from "@/lib/utils";
+import { findProduct, formatINR } from "@/lib/utils";
 import ChooseVariationModal from "../modals/ChooseVariationModal";
 import PhotoModal, { type PhotoView } from "../modals/PhotoModal";
 import QuoteResultModal from "../modals/QuoteResultModal";
@@ -23,11 +23,8 @@ export default function CustomerView() {
   const [photo, setPhoto] = useState<PhotoView>(null);
   const [busy, setBusy] = useState(false);
   const [model, setModel] = useState("");
-  const [suggestOpen, setSuggestOpen] = useState(false);
-  const [highlight, setHighlight] = useState(-1);
   const [chooseProduct, setChooseProduct] = useState<Product | null>(null);
   const codeInputRef = useRef<HTMLInputElement>(null);
-  const searchRef = useRef<HTMLDivElement>(null);
 
   const loadCatalog = useCallback(async () => {
     try {
@@ -60,23 +57,10 @@ export default function CustomerView() {
     deviceModel().then(setModel);
   }, []);
 
-  // Close the suggestion popup when tapping/clicking outside the search box.
-  useEffect(() => {
-    const onDown = (e: MouseEvent | TouchEvent) => {
-      if (searchRef.current && !searchRef.current.contains(e.target as Node)) setSuggestOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("touchstart", onDown);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("touchstart", onDown);
-    };
-  }, []);
-
   const products: Product[] = catalog?.products ?? [];
   const groupSlabsFor = (p: Product) => (p.groupId ? catalog?.groupDiscounts?.[p.groupId] : null) ?? null;
 
-  // Add a specific product (used by the suggestion popup and by addByCode).
+  // Add a product by code (used by addByCode and the chooser).
   const addProduct = (prod: Product) => {
     setNotFound(false);
     if (!cart.find((l) => l.code === prod.code)) {
@@ -84,8 +68,6 @@ export default function CustomerView() {
       track("add", prod.code);
     }
     setCode("");
-    setSuggestOpen(false);
-    setHighlight(-1);
     codeInputRef.current?.focus();
   };
 
@@ -95,8 +77,6 @@ export default function CustomerView() {
     if (prod.variations?.length) {
       setChooseProduct(prod);
       setCode("");
-      setSuggestOpen(false);
-      setHighlight(-1);
       codeInputRef.current?.focus();
       return;
     }
@@ -115,45 +95,10 @@ export default function CustomerView() {
     addOrChoose(prod);
   };
 
-  // Live matches as the customer types: codes that start with the query first, then name matches.
-  const query = code.trim().toLowerCase();
-  const suggestions = query
-    ? products
-        .filter((p) => p.code.toLowerCase().startsWith(query) || p.name.toLowerCase().includes(query))
-        .sort((a, b) => {
-          const ap = a.code.toLowerCase().startsWith(query) ? 0 : 1;
-          const bp = b.code.toLowerCase().startsWith(query) ? 0 : 1;
-          return ap - bp || naturalCompare(a.code, b.code);
-        })
-        .slice(0, 8)
-    : [];
-
   // The chooser shows the product itself first, then each still-existing linked variation.
   const chooseOptions: Product[] = chooseProduct
     ? [chooseProduct, ...(chooseProduct.variations ?? []).map((c) => products.find((p) => p.code === c)).filter((p): p is Product => !!p)]
     : [];
-  const showSuggest = suggestOpen && suggestions.length > 0;
-
-  const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (!showSuggest) {
-      if (e.key === "Enter") addByCode();
-      return;
-    }
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setHighlight((h) => Math.min(h + 1, suggestions.length - 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setHighlight((h) => Math.max(h - 1, 0));
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (highlight >= 0 && suggestions[highlight]) addOrChoose(suggestions[highlight]);
-      else addByCode();
-    } else if (e.key === "Escape") {
-      setSuggestOpen(false);
-      setHighlight(-1);
-    }
-  };
 
   const setQty = (c: string, qty: number) => setCart(cart.map((l) => (l.code === c ? { ...l, qty } : l)));
   const remove = (c: string) => {
@@ -214,57 +159,20 @@ export default function CustomerView() {
               <span className="lbl">Your name (optional)</span>
               <input placeholder="e.g. Rajesh" autoComplete="off" maxLength={80} value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
             </div>
-            <div className="search-wrap" ref={searchRef}>
-              <div className="search-box">
-                <input
-                  ref={codeInputRef}
-                  placeholder={catalog ? "Enter product code e.g. 1001, 1002" : "Loading products…"}
-                  inputMode="numeric"
-                  autoComplete="off"
-                  role="combobox"
-                  aria-expanded={showSuggest}
-                  aria-autocomplete="list"
-                  value={code}
-                  onChange={(e) => {
-                    setCode(e.target.value);
-                    setSuggestOpen(true);
-                    setHighlight(-1);
-                    setNotFound(false);
-                  }}
-                  onFocus={() => code.trim() && setSuggestOpen(true)}
-                  onKeyDown={onSearchKey}
-                />
-                <button onClick={addByCode} disabled={!catalog}>Add</button>
-              </div>
-              {showSuggest && (
-                <ul className="search-suggest" role="listbox">
-                  {suggestions.map((p, i) => (
-                    <li
-                      key={p.code}
-                      role="option"
-                      aria-selected={i === highlight}
-                      className={"ss-item" + (i === highlight ? " active" : "")}
-                      onMouseEnter={() => setHighlight(i)}
-                      onClick={() => addOrChoose(p)}
-                    >
-                      {p.photoUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element -- Blob/data URL thumbnail
-                        <img className="ss-thumb" src={p.photoUrl} alt="" loading="lazy" />
-                      ) : (
-                        <span className="ss-thumb ss-thumb-empty" />
-                      )}
-                      <span className="ss-code">{p.code}</span>
-                      <span className="ss-name">
-                        {p.name}
-                        {p.variations?.length ? <span className="ss-has-var"> · {p.variations.length} options</span> : ""}
-                      </span>
-                      <span className={"ss-price" + (p.askAtCounter ? " counter" : "")}>
-                        {p.askAtCounter ? "Ask at counter" : formatINR(p.price)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+            <div className="search-box">
+              <input
+                ref={codeInputRef}
+                placeholder={catalog ? "Enter product code e.g. 1, 2, 3" : "Loading products…"}
+                inputMode="numeric"
+                autoComplete="off"
+                value={code}
+                onChange={(e) => {
+                  setCode(e.target.value);
+                  setNotFound(false);
+                }}
+                onKeyDown={(e) => e.key === "Enter" && addByCode()}
+              />
+              <button onClick={addByCode} disabled={!catalog}>Add</button>
             </div>
             {notFound && <div className="warn">Product code not found. Please check the number on the display.</div>}
             <div>
